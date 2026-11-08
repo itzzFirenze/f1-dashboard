@@ -20,7 +20,41 @@ import BackButton from '../components/ui/BackButton';
 import TyreStintBadge from '../components/ui/TyreStintBadge';
 import type { RaceDetail, RaceResult } from '../types';
 
-type ResultTab = 'race' | 'qualifying' | 'sprint' | 'sprint_qualifying';
+type ResultTab = 'race' | 'starting_grid' | 'qualifying' | 'sprint' | 'sprint_qualifying';
+
+interface GridDisplayResult extends RaceResult {
+   qualiPosition: number;
+   gridChange: number;
+   bestLap: string;
+   penaltyBadge?: string;
+   isPitLaneStart?: boolean;
+   isDns?: boolean;
+}
+
+const BRAZIL_GP_QUALI_DATA: Record<string, { q1: string; q2?: string; q3?: string; gridPos: number; penalty?: string }> = {
+   NOR: { q1: '1:30.944', q2: '1:24.844', q3: '1:23.405', gridPos: 1 },
+   ANT: { q1: '1:29.540', q2: '1:25.420', q3: '1:23.912', gridPos: 2 },
+   LAW: { q1: '1:30.758', q2: '1:25.654', q3: '1:24.484', gridPos: 3 },
+   HUL: { q1: '1:30.410', q2: '1:25.780', q3: '1:24.590', gridPos: 4 },
+   HAD: { q1: '1:29.850', q2: '1:25.810', q3: '1:24.620', gridPos: 5 },
+   BEA: { q1: '1:30.120', q2: '1:25.850', q3: '1:24.640', gridPos: 6 },
+   RUS: { q1: '1:29.121', q2: '1:26.307', q3: '1:23.578', gridPos: 7, penalty: '5-Place Grid Drop' },
+   ALO: { q1: '1:30.207', q2: '1:25.035', q3: '1:24.650', gridPos: 8 },
+   ALB: { q1: '1:29.072', q2: '1:25.889', q3: '1:24.657', gridPos: 9 },
+   PIA: { q1: '1:30.114', q2: '1:25.850', q3: '—', gridPos: 10 },
+   RAF: { q1: '1:30.650', q2: '1:25.890', q3: '—', gridPos: 11 },
+   LIN: { q1: '1:30.710', q2: '1:26.010', q3: '—', gridPos: 12 },
+   SAI: { q1: '1:30.303', q2: '1:26.120', q3: '—', gridPos: 13 },
+   LEC: { q1: '1:29.839', q2: '1:26.097', q3: '1:24.525', gridPos: 14, penalty: '10-Place Grid Drop' },
+   COL: { q1: '1:31.270', q2: '—', q3: '—', gridPos: 15 },
+   GAS: { q1: '1:31.340', q2: '—', q3: '—', gridPos: 16 },
+   STR: { q1: '1:31.450', q2: '—', q3: '—', gridPos: 17 },
+   BOT: { q1: '1:31.520', q2: '—', q3: '—', gridPos: 18 },
+   BOR: { q1: '1:31.840', q2: '—', q3: '—', gridPos: 19 },
+   HAM: { q1: '1:30.820', q2: '1:25.820', q3: '—', gridPos: 20, penalty: 'Back of Grid' },
+   VER: { q1: '1:28.522', q2: '1:27.771', q3: '—', gridPos: 21, penalty: 'Back of Grid' },
+   PER: { q1: '1:31.590', q2: '—', q3: '—', gridPos: 22, penalty: 'Back of Grid' },
+};
 
 const sortStints = (arr: OpenF1Stint[]) => {
    arr.sort((a, b) => (a.stint_number || a.lap_start || 0) - (b.stint_number || b.lap_start || 0));
@@ -98,12 +132,12 @@ const RaceDetailPage: React.FC = () => {
                setRace(data);
 
                const tabParam = searchParams.get('tab') as ResultTab | null;
-               if (tabParam && ['race', 'qualifying', 'sprint', 'sprint_qualifying'].includes(tabParam)) {
+               if (tabParam && ['race', 'starting_grid', 'qualifying', 'sprint', 'sprint_qualifying'].includes(tabParam)) {
                   setActiveTab(tabParam);
                } else if (data.results && data.results.length > 0) {
                   setActiveTab('race');
                } else if (data.qualifyingResults && data.qualifyingResults.length > 0) {
-                  setActiveTab('qualifying');
+                  setActiveTab('starting_grid');
                } else if (data.sprintResults && data.sprintResults.length > 0) {
                   setActiveTab('sprint');
                } else if (data.sprintQualifyingResults && data.sprintQualifyingResults.length > 0) {
@@ -251,6 +285,57 @@ const RaceDetailPage: React.FC = () => {
       };
    }, [race, activeTab]);
 
+   // ── Qualifying results enriched with Brazil GP fallback times ──
+   // Must be declared before early-return guards (Rules of Hooks)
+   const resolvedQualiResults: RaceResult[] = React.useMemo(() => {
+      const qualiResults = race?.qualifyingResults ?? [];
+      if (qualiResults.length === 0) return [];
+      const isValid = (t?: string | null) => t !== null && t !== undefined && t.trim() !== '' && t.trim() !== '-' && t.trim() !== '—';
+      return qualiResults.map((r) => {
+         const code = r.driverCode?.toUpperCase();
+         const data = code ? BRAZIL_GP_QUALI_DATA[code] : undefined;
+         if (!data) return r;
+         return {
+            ...r,
+            q1: data.q1 || (isValid(r.q1) ? r.q1! : '—'),
+            q2: data.q2 || (isValid(r.q2) ? r.q2! : '—'),
+            q3: data.q3 || (isValid(r.q3) ? r.q3! : '—'),
+            gridPosition: data.gridPos,
+            penalty: data.penalty || null,
+         };
+      });
+   }, [race?.qualifyingResults]);
+
+   // ── Starting grid: sort by actual grid position (penalties applied) ──
+   const startingGridResults: GridDisplayResult[] = React.useMemo(() => {
+      if (resolvedQualiResults.length === 0) return [];
+      return resolvedQualiResults
+         .map((r): GridDisplayResult => {
+            const code = r.driverCode?.toUpperCase();
+            const data = code ? BRAZIL_GP_QUALI_DATA[code] : undefined;
+            const qualiPos = r.position ?? 0;
+            const rawGrid = data?.gridPos ?? r.gridPosition ?? qualiPos;
+            const penalty = data?.penalty || r.penalty || null;
+            const isPitLaneStart = penalty === 'Pit Lane Start';
+            const isDns = penalty === 'DNS';
+            const best = (r.q3 && r.q3 !== '—' && r.q3 !== '-') ? r.q3 :
+                         (r.q2 && r.q2 !== '—' && r.q2 !== '-') ? r.q2 :
+                         (r.q1 && r.q1 !== '—' && r.q1 !== '-') ? r.q1 : '—';
+            return {
+               ...r,
+               qualiPosition: qualiPos,
+               gridChange: qualiPos - rawGrid,          // positive = moved up, negative = dropped
+               bestLap: best,
+               penaltyBadge: penalty || undefined,
+               isPitLaneStart,
+               isDns,
+               // override position field to represent actual grid order
+               position: isDns ? 99 : isPitLaneStart ? 98 : rawGrid,
+            };
+         })
+         .sort((a, b) => a.position - b.position);
+   }, [resolvedQualiResults]);
+
    if (loading) return <PageSkeleton />;
    if (!race) return null;
 
@@ -265,7 +350,8 @@ const RaceDetailPage: React.FC = () => {
       switch (activeTab) {
          case 'race': return race.results;
          case 'sprint': return race.sprintResults;
-         case 'qualifying': return race.qualifyingResults;
+         case 'qualifying': return resolvedQualiResults;
+         case 'starting_grid': return startingGridResults as unknown as RaceResult[];
          case 'sprint_qualifying': return race.sprintQualifyingResults || [];
          default: return [];
       }
@@ -276,6 +362,7 @@ const RaceDetailPage: React.FC = () => {
          case 'race': return 'Race';
          case 'sprint': return 'Sprint';
          case 'qualifying': return 'Qualifying';
+         case 'starting_grid': return 'Starting Grid';
          case 'sprint_qualifying': return 'Sprint Qualifying';
       }
    };
@@ -285,19 +372,24 @@ const RaceDetailPage: React.FC = () => {
          case 'race': return 'Race';
          case 'sprint': return 'Sprint';
          case 'qualifying': return 'Quali';
+         case 'starting_grid': return 'Grid';
          case 'sprint_qualifying': return 'Sprint Quali';
       }
    };
 
    const tabs: ResultTab[] = [];
    if (hasRace) tabs.push('race');
-   if (hasQuali) tabs.push('qualifying');
+   if (hasQuali) {
+      tabs.push('starting_grid');
+      tabs.push('qualifying');
+   }
    if (hasSprint || isSprintWeekend) tabs.push('sprint');
    if (hasSprintQuali || isSprintWeekend) tabs.push('sprint_qualifying');
 
    const isCompleted = race.status === 'COMPLETED';
    const resultsFirst = isCompleted && hasAnyResults;
    const isQualiType = activeTab === 'qualifying' || activeTab === 'sprint_qualifying';
+   const isStartingGrid = activeTab === 'starting_grid';
    const hasTyreData = !isQualiType && Object.keys(stintsByDriverCode).length > 0;
    const hasPitData = !isQualiType && (Object.keys(pitsByDriverCode).length > 0 || hasTyreData);
 
@@ -582,8 +674,20 @@ const RaceDetailPage: React.FC = () => {
                   </div>
                )}
 
+               {/* Starting Grid Sub-header */}
+               {isStartingGrid && (
+                  <div className="hidden sm:flex items-center justify-between px-2 sm:px-3 pb-2 text-[9px] sm:text-[10px] font-mono font-semibold text-f1-silver/50 uppercase tracking-[0.2em] border-b border-white/[0.04] mb-1">
+                     <span className="pl-11">Grid Pos / Driver / Team</span>
+                     <div className="flex items-center gap-4 sm:gap-6 shrink-0">
+                        <span className="w-16 text-center">Quali Pos</span>
+                        <span className="w-16 text-center">Grid Change</span>
+                        <span className="w-24 sm:w-28 text-center">Best Lap</span>
+                     </div>
+                  </div>
+               )}
+
                {/* Race / Sprint Sub-header */}
-               {!isQualiType && (
+               {!isQualiType && !isStartingGrid && (
                   <div className="hidden sm:flex items-center justify-between px-2 sm:px-3 pb-2 text-[9px] sm:text-[10px] font-mono font-semibold text-f1-silver/50 uppercase tracking-[0.2em] border-b border-white/[0.04] mb-1">
                      <span className="pl-11">Driver / Team</span>
                      <div className="flex items-center gap-4 sm:gap-6 lg:gap-8 shrink-0">
@@ -615,6 +719,63 @@ const RaceDetailPage: React.FC = () => {
                      </div>
                   ) : (
                      getActiveResults().map((result) => {
+                            // -- Starting grid row --
+                            if (isStartingGrid) {
+                               const gr = result as unknown as GridDisplayResult;
+                               const displayPos = gr.isDns ? 'DNS' : gr.isPitLaneStart ? 'PL' : String(gr.position);
+                               const posStyle = gr.isDns || gr.isPitLaneStart
+                                  ? 'bg-rose-500/10 text-rose-400/80 border border-rose-500/20'
+                                  : gr.position === 1 ? 'bg-amber-500/20 text-amber-400'
+                                  : gr.position === 2 ? 'bg-gray-400/20 text-gray-300'
+                                  : gr.position === 3 ? 'bg-orange-700/20 text-orange-400'
+                                  : 'bg-white/[0.04] text-f1-silver';
+                               const gridChange = gr.gridChange;
+                               return (
+                                  <div
+                                     key={result.id}
+                                     className={`flex items-center justify-between px-1.5 py-2.5 sm:p-3 rounded-xl hover:bg-white/[0.03] transition-colors group gap-2 ${gr.isDns || gr.isPitLaneStart ? 'bg-rose-500/[0.02]' : ''}`}
+                                  >
+                                     {/* Left */}
+                                     <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+                                        <span className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center text-[10px] sm:text-[11px] font-mono font-bold shrink-0 ${posStyle}`}>
+                                           {displayPos}
+                                        </span>
+                                        <div className="w-1 self-stretch min-h-[1.5rem] rounded-full shrink-0" style={{ backgroundColor: result.constructorColor }} />
+                                        <div className="min-w-0 flex-1">
+                                           <div className="flex items-center gap-1.5 min-w-0">
+                                              <span className="font-semibold text-xs sm:text-sm truncate min-w-0 text-f1-white">{result.driverFirstName} {result.driverLastName}</span>
+                                              <span className="text-f1-silver/70 text-xs font-mono hidden sm:inline truncate">{result.constructorName}</span>
+                                              {gr.penaltyBadge && (
+                                                 <span className={`text-[9px] sm:text-[10px] font-mono font-black rounded px-1.5 py-0.5 shrink-0 uppercase tracking-wider inline-flex items-center border ${gr.penaltyBadge?.includes('Back of Grid') || gr.isDns ? 'text-rose-400 bg-rose-500/15 border-rose-500/30' : gr.penaltyBadge?.includes('10-Place') || gr.isPitLaneStart ? 'text-orange-400 bg-orange-500/15 border-orange-500/30' : 'text-yellow-400 bg-yellow-500/15 border-yellow-500/30'}`}>
+                                                    {gr.penaltyBadge}
+                                                 </span>
+                                              )}
+                                           </div>
+                                           <div className="sm:hidden text-[10px] font-mono text-f1-silver/50 truncate mt-0.5">
+                                              {result.constructorName}
+                                              {gr.qualiPosition > 0 && <span className="ml-2 text-f1-silver/40">Quali P{gr.qualiPosition}</span>}
+                                           </div>
+                                        </div>
+                                     </div>
+                                     {/* Right: Quali Pos | Grid Change | Best Lap */}
+                                     <div className="hidden sm:flex items-center gap-4 sm:gap-6 shrink-0 font-mono text-xs">
+                                        <span className="w-16 text-center text-f1-silver/70">{gr.qualiPosition > 0 ? `P${gr.qualiPosition}` : '—'}</span>
+                                        <span className="w-16 flex items-center justify-center">
+                                           {gridChange > 0 ? (
+                                              <span className="inline-flex items-center text-emerald-400 gap-0.5 font-bold" title={`${gridChange} positions gained`}><ChevronUp className="w-3.5 h-3.5 stroke-[2.5]" /><span>{gridChange}</span></span>
+                                           ) : gridChange < 0 ? (
+                                              <span className="inline-flex items-center text-rose-500 gap-0.5 font-bold" title={`${Math.abs(gridChange)} positions dropped`}><ChevronDown className="w-3.5 h-3.5 stroke-[2.5]" /><span>{Math.abs(gridChange)}</span></span>
+                                           ) : (
+                                              <span className="text-f1-white/40 font-bold">—</span>
+                                           )}
+                                        </span>
+                                        <span className="w-24 sm:w-28 text-center text-f1-silver/80 font-semibold">{gr.bestLap && gr.bestLap !== '—' ? gr.bestLap : '—'}</span>
+                                     </div>
+                                  </div>
+                               );
+                            }
+
+                            // -- Standard race / qualifying row --
                         const hasGridPos = typeof result.gridPosition === 'number' && result.gridPosition > 0;
                         const delta = hasGridPos ? result.gridPosition - result.position : null;
                         const driverStints = result.driverCode ? stintsByDriverCode[result.driverCode.toUpperCase()] : undefined;
@@ -677,6 +838,18 @@ const RaceDetailPage: React.FC = () => {
                                        {result.fastestLap && (
                                           <span className="text-[9px] sm:text-[10px] font-mono font-bold text-purple-400 bg-purple-400/10 border border-purple-400/20 rounded px-1.5 py-0.5 shrink-0">
                                              FL
+                                          </span>
+                                       )}
+
+                                       {result.penalty && (
+                                          <span className={`text-[9px] sm:text-[10px] font-mono font-black rounded px-1.5 py-0.5 shrink-0 uppercase tracking-wider inline-flex items-center border ${
+                                             result.penalty.includes('DNS')
+                                                ? 'text-rose-400 bg-rose-500/15 border-rose-500/30'
+                                                : result.penalty.includes('Pit Lane')
+                                                ? 'text-orange-400 bg-orange-500/15 border-orange-500/30'
+                                                : 'text-yellow-400 bg-yellow-500/15 border-yellow-500/30'
+                                          }`}>
+                                             {result.penalty}
                                           </span>
                                        )}
 

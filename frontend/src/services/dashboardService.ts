@@ -101,7 +101,8 @@ const extractSessionDates = (detail: RaceDetail) => {
                   };
                }
 
-               // If Qualifying has finished (e.g. Saturday afternoon), but Grand Prix has not yet:
+               // If Qualifying has finished (e.g. race day / Saturday afternoon), but Grand Prix has not yet:
+               // Show Starting Grid (penalized order) as the primary view
                if (hasQualifyingResults) {
                   return {
                      id: nextDetail.id,
@@ -111,7 +112,7 @@ const extractSessionDates = (detail: RaceDetail) => {
                      name: nextDetail.name,
                      circuitName: nextDetail.circuit?.name,
                      country: nextDetail.circuit?.country,
-                     sessionType: 'QUALIFYING',
+                     sessionType: 'STARTING_GRID',
                      sessionDate: raceDate,
                      sessionTime: raceTime,
                      sprintDate,

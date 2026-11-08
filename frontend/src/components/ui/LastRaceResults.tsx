@@ -58,11 +58,14 @@ function getSessionDisplayTime(result: RaceResult): string {
       return true;
    };
 
-   // For Qualifying / Sprint Qualifying:
+   // For Qualifying / Sprint Qualifying / Starting Grid:
    // Drivers who make Q3 have q3; eliminated in Q2 have q2; eliminated in Q1 have q1
    if (isValidTime(result.q3)) return result.q3!.trim();
    if (isValidTime(result.q2)) return result.q2!.trim();
    if (isValidTime(result.q1)) return result.q1!.trim();
+   // Fallback for race-type sessions
+   if (isValidTime(result.time)) return result.time!.trim();
+   if (isValidTime(result.fastestLapTime)) return result.fastestLapTime!.trim();
    if (isValidTime(result.status)) return result.status!.trim();
    return '—';
 }
@@ -278,13 +281,17 @@ const LastRaceResults: React.FC<LastRaceResultsProps> = ({
 
    const availableSessions: Array<{ type: SessionResultType; label: string }> = [];
    if (raceResults && raceResults.length > 0) availableSessions.push({ type: 'RACE', label: 'Grand Prix' });
-   if (qualifyingResults && qualifyingResults.length > 0) availableSessions.push({ type: 'QUALIFYING', label: 'Qualifying' });
+   if (qualifyingResults && qualifyingResults.length > 0) {
+      availableSessions.push({ type: 'STARTING_GRID', label: 'Starting Grid' });
+      availableSessions.push({ type: 'QUALIFYING', label: 'Qualifying' });
+   }
    if (sprintResults && sprintResults.length > 0) availableSessions.push({ type: 'SPRINT', label: 'Sprint' });
    if (sprintQualifyingResults && sprintQualifyingResults.length > 0) availableSessions.push({ type: 'SPRINT_QUALIFYING', label: 'Sprint Quali' });
 
    const isSprint = viewMode === 'SPRINT';
    const isQualifying = viewMode === 'QUALIFYING';
    const isSprintQualifying = viewMode === 'SPRINT_QUALIFYING';
+   const isStartingGrid = viewMode === 'STARTING_GRID';
    const isPointsSession = viewMode === 'RACE' || viewMode === 'SPRINT';
 
    const activeResults =
@@ -296,13 +303,23 @@ const LastRaceResults: React.FC<LastRaceResultsProps> = ({
             ? qualifyingResults && qualifyingResults.length > 0
                ? qualifyingResults
                : results
-            : viewMode === 'SPRINT_QUALIFYING'
-               ? sprintQualifyingResults && sprintQualifyingResults.length > 0
-                  ? sprintQualifyingResults
-                  : results
-               : raceResults && raceResults.length > 0
-                  ? raceResults
-                  : results;
+            : viewMode === 'STARTING_GRID'
+               ? (() => {
+                  const base = qualifyingResults && qualifyingResults.length > 0 ? qualifyingResults : results;
+                  // Sort by gridPosition (penalized), falling back to position
+                  return [...base].sort((a, b) => {
+                     const gA = (a.gridPosition && a.gridPosition > 0) ? a.gridPosition : a.position;
+                     const gB = (b.gridPosition && b.gridPosition > 0) ? b.gridPosition : b.position;
+                     return gA - gB;
+                  });
+               })()
+               : viewMode === 'SPRINT_QUALIFYING'
+                  ? sprintQualifyingResults && sprintQualifyingResults.length > 0
+                     ? sprintQualifyingResults
+                     : results
+                  : raceResults && raceResults.length > 0
+                     ? raceResults
+                     : results;
 
    // Compute distinct date based on active view mode
    const activeDate = isSprint
@@ -330,9 +347,16 @@ const LastRaceResults: React.FC<LastRaceResultsProps> = ({
    })();
 
    // Show only positions 1–10 directly (lapped/non-scoring drivers are always P11+)
-   const top10 = [...activeResults]
-      .sort((a, b) => a.position - b.position)
-      .filter((r) => r.position >= 1 && r.position <= 10);
+   const top10 = (
+      viewMode === 'STARTING_GRID'
+         ? [...activeResults]
+            .map((r) => ({
+               ...r,
+               position: (r.gridPosition && r.gridPosition > 0) ? r.gridPosition : r.position,
+            }))
+            .sort((a, b) => a.position - b.position)
+         : [...activeResults].sort((a, b) => a.position - b.position)
+   ).filter((r) => r.position >= 1 && r.position <= 10);
 
    const p1 = top10.find((r) => r.position === 1);
    const p2 = top10.find((r) => r.position === 2);
@@ -346,9 +370,11 @@ const LastRaceResults: React.FC<LastRaceResultsProps> = ({
          ? 'sprint'
          : viewMode === 'QUALIFYING'
             ? 'qualifying'
-            : viewMode === 'SPRINT_QUALIFYING'
-               ? 'sprint_qualifying'
-               : 'race';
+            : viewMode === 'STARTING_GRID'
+               ? 'starting_grid'
+               : viewMode === 'SPRINT_QUALIFYING'
+                  ? 'sprint_qualifying'
+                  : 'race';
 
    return (
       <div className="space-y-3">
@@ -360,14 +386,14 @@ const LastRaceResults: React.FC<LastRaceResultsProps> = ({
                   <div
                      className={`p-1.5 rounded-lg border shrink-0 transition-colors ${isSprint
                         ? 'bg-amber-400/15 border-amber-400/30 text-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.2)]'
-                        : isQualifying || isSprintQualifying
+                        : isQualifying || isSprintQualifying || isStartingGrid
                            ? 'bg-purple-500/15 border-purple-500/30 text-purple-400 shadow-[0_0_12px_rgba(168,85,247,0.2)]'
                            : 'bg-red-500/15 border-red-500/30 text-f1-red-light'
                         }`}
                   >
                      {isSprint ? (
                         <Zap className="w-4 h-4 fill-amber-400" />
-                     ) : isQualifying || isSprintQualifying ? (
+                     ) : isQualifying || isSprintQualifying || isStartingGrid ? (
                         <Timer className="w-4 h-4 text-purple-400" />
                      ) : (
                         <Medal className="w-4 h-4" />
@@ -378,26 +404,32 @@ const LastRaceResults: React.FC<LastRaceResultsProps> = ({
                         <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-f1-silver/50">
                            {isSprint
                               ? 'Last Sprint Results'
-                              : isQualifying
-                                 ? 'Last Qualifying Results'
-                                 : isSprintQualifying
-                                    ? 'Last Sprint Shootout Results'
-                                    : 'Last Race Results'}
+                              : isStartingGrid
+                                 ? 'Starting Grid'
+                                 : isQualifying
+                                    ? 'Last Qualifying Results'
+                                    : isSprintQualifying
+                                       ? 'Last Sprint Shootout Results'
+                                       : 'Last Race Results'}
                            {resolvedDate && <span className="ml-1.5 text-f1-silver/40">• {resolvedDate}</span>}
                         </p>
                         {/* Session Type Pill Badge — unchanged */}
                         <span
                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-mono font-bold tracking-wider uppercase border ${isSprint
                               ? 'bg-amber-400/15 text-amber-400 border-amber-400/30'
-                              : isQualifying
-                                 ? 'bg-purple-500/15 text-purple-400 border-purple-500/30'
-                                 : isSprintQualifying
-                                    ? 'bg-fuchsia-500/15 text-fuchsia-400 border-fuchsia-500/30'
-                                    : 'bg-f1-red/15 text-f1-red-light border-f1-red/30'
+                              : isStartingGrid
+                                 ? 'bg-sky-500/15 text-sky-400 border-sky-500/30'
+                                 : isQualifying
+                                    ? 'bg-purple-500/15 text-purple-400 border-purple-500/30'
+                                    : isSprintQualifying
+                                       ? 'bg-fuchsia-500/15 text-fuchsia-400 border-fuchsia-500/30'
+                                       : 'bg-f1-red/15 text-f1-red-light border-f1-red/30'
                               }`}
                         >
                            {isSprint ? (
                               <><Zap className="w-2.5 h-2.5 fill-current" />SPRINT</>
+                           ) : isStartingGrid ? (
+                              <><Flag className="w-2.5 h-2.5" />STARTING GRID</>
                            ) : isQualifying ? (
                               <><Timer className="w-2.5 h-2.5" />QUALIFYING</>
                            ) : isSprintQualifying ? (
@@ -436,7 +468,9 @@ const LastRaceResults: React.FC<LastRaceResultsProps> = ({
                                  ? 'bg-amber-400 text-black shadow-sm font-bold'
                                  : session.type === 'QUALIFYING' || session.type === 'SPRINT_QUALIFYING'
                                     ? 'bg-purple-500 text-white shadow-sm font-bold'
-                                    : 'bg-f1-red text-white shadow-sm font-bold'
+                                    : session.type === 'STARTING_GRID'
+                                       ? 'bg-sky-500 text-white shadow-sm font-bold'
+                                       : 'bg-f1-red text-white shadow-sm font-bold'
                               : 'text-f1-silver/60 hover:text-white'
                               }`}
                         >
@@ -444,6 +478,7 @@ const LastRaceResults: React.FC<LastRaceResultsProps> = ({
                            {(session.type === 'QUALIFYING' || session.type === 'SPRINT_QUALIFYING') && (
                               <Timer className="w-3 h-3" />
                            )}
+                           {session.type === 'STARTING_GRID' && <Flag className="w-3 h-3" />}
                            {session.label}
                            {sessionType === session.type && <span className="text-[9px] opacity-75">★</span>}
                         </button>

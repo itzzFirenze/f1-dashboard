@@ -180,6 +180,7 @@ export interface RaceResult {
    q3: string | null;
    time?: string | null;
    fastestLapTime?: string | null;
+   penalty?: string | null;
 }
 
 /** Weather data */
@@ -192,7 +193,7 @@ export interface Weather {
    lastUpdated: string;
 }
 
-export type SessionResultType = 'RACE' | 'SPRINT' | 'QUALIFYING' | 'SPRINT_QUALIFYING';
+export type SessionResultType = 'RACE' | 'SPRINT' | 'QUALIFYING' | 'SPRINT_QUALIFYING' | 'STARTING_GRID';
 
 export interface RecentSessionResult {
    id: number;
