@@ -7,6 +7,9 @@ services:
     plan: free
     region: singapore
     healthCheckPath: /api/health
+    # Render free-tier containers spin down after 15 min of no inbound traffic.
+    # The in-process KeepAlive pings every 8 min, and the GitHub Actions cron
+    # (keep-alive.yml) pings every 14 min as a belt-and-suspenders fallback.
     envVars:
       - key: PORT
         value: 8080
@@ -14,3 +17,7 @@ services:
         value: "http://localhost:5173,http://localhost:3000,https://f1-dashboard-six-sage.vercel.app,https://*.vercel.app"
       - key: APP_SELF_PING_URL
         value: "https://f1-dashboard-backend-kz8l.onrender.com"
+      - key: APP_SELF_PING_INTERVAL_MS
+        value: "480000"
+      - key: DB_FILE_PATH
+        value: "/app/data/f1-data"
